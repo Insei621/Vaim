@@ -14,7 +14,13 @@
 "   let g:vaim_no_mappings = 0           " 1 = pas de <leader>a / <leader>A
 "   let g:vaim_cmd = {}                  " surcharger les commandes (voir s:Cmd)
 
-if exists('g:loaded_vaim') || v:version < 900
+if exists('g:loaded_vaim')
+  finish
+endif
+if v:version < 802 || !has('job') || !has('timers')
+  echohl WarningMsg
+  echomsg 'vaim : il faut Vim >= 8.2 avec +job et +timers (ici : ' . v:version . ')'
+  echohl None
   finish
 endif
 let g:loaded_vaim = 1

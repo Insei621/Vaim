@@ -9,7 +9,7 @@ pas des crédits d'API (les variables `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` son
 
 ## Installation
 
-Vim ≥ 9.0, avec `claude` connecté (`/login`) ou `codex login`.
+Vim ≥ 8.2 (avec +job et +timers), avec `claude` connecté (`/login`) ou `codex login`.
 
 ```sh
 git clone https://github.com/Insei621/VIAM ~/.vim/pack/vaim/start/vaim
