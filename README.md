@@ -1,4 +1,4 @@
-# vaim — commentaires en marge traités par une IA, dans Vim
+# Vaïm — commentaires en marge traités par une IA, dans Vim
 
 Écris `!§ ton commentaire §!` à l'endroit qui te gêne (texte ou code), tape `<leader>a` :
 Claude (ou Codex) traite le commentaire et sa proposition s'ouvre en **vimdiff**.
