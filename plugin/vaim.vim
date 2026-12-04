@@ -41,13 +41,21 @@ function! s:Cmd(outfile) abort
     return map(copy(l:user[g:vaim_backend]), {_, v -> substitute(v, '{out}', a:outfile, 'g')})
   endif
   if g:vaim_backend ==# 'codex'
-    return ['env', '-u', 'OPENAI_API_KEY', 'codex', 'exec',
+    let [l:key, l:args] = ['OPENAI_API_KEY', ['codex', 'exec',
           \ '--skip-git-repo-check', '--sandbox', 'read-only',
-          \ '--output-last-message', a:outfile, '-']
+          \ '--output-last-message', a:outfile, '-']]
+  else
+    " claude : aucun outil (il ne peut ni lire ni écrire tes fichiers), juste du texte
+    let [l:key, l:args] = ['ANTHROPIC_API_KEY', ['claude', '-p',
+          \ '--tools', '', '--no-session-persistence', '--output-format', 'json']]
   endif
-  " claude : aucun outil (il ne peut ni lire ni écrire tes fichiers), juste du texte
-  return ['env', '-u', 'ANTHROPIC_API_KEY', 'claude', '-p',
-        \ '--tools', '', '--no-session-persistence', '--output-format', 'json']
+  if has('win32')
+    " Windows : claude/codex sont souvent des .cmd (npm), il faut passer par cmd.exe ;
+    " set "VAR=" retire la clé d'API pour ce seul appel.
+    let l:q = map(copy(l:args), {_, v -> v =~# '^[A-Za-z0-9_./:\\-]\+$' ? v : '"' . v . '"'})
+    return 'cmd.exe /s /c "set "' . l:key . '=" && ' . join(l:q) . '"'
+  endif
+  return ['env', '-u', l:key] + l:args
 endfunction
 
 " ---------------------------------------------------------------- prompt
@@ -182,7 +190,10 @@ function! s:OnExit(ctx, code) abort
   if a:code != 0 || empty(l:new)
     let l:err = filereadable(a:ctx.err) ? readfile(a:ctx.err) : []
     echohl ErrorMsg
-    echomsg printf('Vaim : échec de %s (code %d) %s', a:ctx.backend, a:code, join(l:err[-3:], ' | '))
+    echomsg printf('Vaim : échec de %s (code %d) — détail complet avec :messages', a:ctx.backend, a:code)
+    for l:line in l:err[-15:]
+      echomsg '  ' . l:line
+    endfor
     echohl None
     return
   endif
