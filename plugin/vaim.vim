@@ -14,6 +14,7 @@
 "   let g:vaim_auto = 0                  " 1 = appliquer sans ouvrir le diff
 "   let g:vaim_on_save = 0               " 1 = traiter tous les marqueurs à chaque :w
 "   let g:vaim_no_mappings = 0           " 1 = pas de <leader>a / <leader>A
+"   let g:vaim_fermeture = 1             " 0 = taper §§ n'ajoute pas le §§ de fermeture
 "   let g:vaim_cmd = {}                  " surcharger les commandes (voir s:Cmd)
 
 if exists('g:loaded_vaim')
@@ -403,6 +404,32 @@ nnoremap <silent> <Plug>(vaim-tout) :call <SID>Run(1)<CR>
 if !get(g:, 'vaim_no_mappings', 0)
   nmap <leader>a <Plug>(vaim)
   nmap <leader>A <Plug>(vaim-tout)
+endif
+
+" ---------------------------------------------------------------- saisie de §§
+" En insertion, taper §§ donne  §§ │ §§  (curseur au milieu). Taper § juste
+" devant le §§ de fermeture le saute au lieu d'en ajouter un (taper §§ en
+" entier marche aussi : le second § est ignoré).
+" Comptage sur la ligne courante : un nombre impair de §§ avant le curseur
+" signifie qu'on est à l'intérieur d'un marqueur.
+function! s:Paragraphe() abort
+  let l:avant = col('.') > 1 ? getline('.')[: col('.') - 2] : ''
+  let l:apres = getline('.')[col('.') - 1 :]
+  let l:dedans = count(l:avant, '§§') % 2
+  if l:dedans && l:apres =~# '^ \?§§'
+    return repeat("\<Right>", l:apres[0] ==# ' ' ? 3 : 2)
+  endif
+  " second § tapé par habitude juste après avoir sauté la fermeture : ignoré
+  if !l:dedans && l:avant =~# '§§$'
+    return ''
+  endif
+  if l:avant =~# '§$' && count(l:avant[: -3], '§§') % 2 == 0
+    return "§  §§\<Left>\<Left>\<Left>"
+  endif
+  return '§'
+endfunction
+if get(g:, 'vaim_fermeture', 1)
+  inoremap <expr> § <SID>Paragraphe()
 endif
 
 augroup vaim_save

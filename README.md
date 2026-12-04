@@ -64,6 +64,10 @@ Dans l'onglet de diff : `:w` ou `<leader>y` accepte, `:q` ou `<leader>n` refuse.
 Une question (`§§ pourquoi ce cast ? §§`) ne modifie rien : la réponse remplace le marqueur
 sous la forme `§> réponse <§`.
 
+En insertion, taper `§§` donne `§§ │ §§` (curseur au milieu) ; un `§` tapé devant la
+fermeture la saute (taper `§§` en entier marche aussi). Désactivable avec
+`let g:vaim_fermeture = 0`.
+
 Les marqueurs sont colorés ; un `§§` resté seul (oubli de fermeture) apparaît en rouge.
 Pour changer les couleurs : `highlight VaimMarker ctermfg=black ctermbg=yellow`
 (groupes `VaimMarker`, `VaimUnclosed`, `VaimAnswer`).
@@ -75,6 +79,7 @@ let g:vaim_backend = 'claude'   " ou 'codex'
 let g:vaim_auto = 1             " appliquer sans ouvrir le diff (u annule)
 let g:vaim_on_save = 1          " traiter tous les marqueurs à chaque :w
 let g:vaim_no_mappings = 1      " pas de raccourcis par défaut (voir AZERTY ci-dessus)
+let g:vaim_fermeture = 0        " taper §§ n'ajoute pas le §§ de fermeture
 ```
 
 ## En cas d'échec
