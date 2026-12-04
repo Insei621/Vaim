@@ -3,13 +3,15 @@
 " le curseur) ou <leader>A (tous les marqueurs du fichier). La proposition
 " s'ouvre en vimdiff dans un nouvel onglet :
 "   :w ou <leader>y  → accepter      :q ou <leader>n  → refuser
+" Avec g:vaim_auto = 1, elle est appliquée directement, sans diff (u annule).
 " Une question (« pourquoi… ? ») ne modifie rien : la réponse remplace le
 " marqueur sous la forme  §> réponse <§  (non retraitée).
 " Les marqueurs sont colorés ; un §§ resté seul (non fermé) apparaît en rouge.
 "
-" Commandes : :Vaim  :VaimTout  :VaimBackend [claude|codex]  :VaimStop
+" Commandes : :Vaim  :VaimTout  :VaimBackend [claude|codex]  :VaimAuto  :VaimStop
 " Options (dans ton vimrc, avant le chargement) :
 "   let g:vaim_backend = 'claude'        " ou 'codex'
+"   let g:vaim_auto = 0                  " 1 = appliquer sans ouvrir le diff
 "   let g:vaim_on_save = 0               " 1 = traiter tous les marqueurs à chaque :w
 "   let g:vaim_no_mappings = 0           " 1 = pas de <leader>a / <leader>A
 "   let g:vaim_cmd = {}                  " surcharger les commandes (voir s:Cmd)
@@ -27,6 +29,7 @@ let g:loaded_vaim = 1
 
 let g:vaim_backend = get(g:, 'vaim_backend', 'claude')
 let g:vaim_on_save = get(g:, 'vaim_on_save', 0)
+let g:vaim_auto = get(g:, 'vaim_auto', 0)
 let s:open = '§§'
 let s:close = '§§'
 let s:pat = '\V§§\_.\{-}§§'
@@ -205,6 +208,16 @@ function! s:OnExit(ctx, code) abort
   if !bufexists(a:ctx.buf)
     return
   endif
+  " application directe, sauf si le texte a été retouché entre-temps : dans ce
+  " cas on repasse par le diff pour ne pas écraser ces retouches
+  let l:same = bufloaded(a:ctx.buf) && getbufline(a:ctx.buf, 1, '$') ==# a:ctx.orig
+  if g:vaim_auto && l:same && getbufvar(a:ctx.buf, '&modifiable')
+    call s:Apply(a:ctx.buf, l:new)
+    redraw
+    echo printf('Vaim : modification appliquée en %.0fs (u pour annuler)',
+          \ reltimefloat(reltime(a:ctx.start)))
+    return
+  endif
   call s:ShowDiff(a:ctx, l:new)
   echo printf('Vaim : proposition prête en %.0fs — :w accepter, :q refuser',
         \ reltimefloat(reltime(a:ctx.start)))
@@ -221,6 +234,19 @@ function! s:Clean(lines) abort
     call map(l:l, {_, v -> substitute(v, '^\d\+| ', '', '')})
   endif
   return l:l
+endfunction
+
+" ---------------------------------------------------------------- application
+" Remplace le contenu du tampon en un seul bloc d'annulation.
+function! s:Apply(buf, new) abort
+  if a:buf == bufnr('%')
+    " coupure d'annulation : u ne doit pas emporter ta dernière frappe avec
+    let &g:undolevels = &g:undolevels
+  endif
+  call setbufline(a:buf, 1, a:new)
+  if len(a:new) < len(getbufline(a:buf, 1, '$'))
+    call deletebufline(a:buf, len(a:new) + 1, '$')
+  endif
 endfunction
 
 " ---------------------------------------------------------------- diff
@@ -257,11 +283,7 @@ function! s:Accept() abort
     echohl None
     if l:ok != 1 | return | endif
   endif
-  " remplacement en un seul bloc d'annulation : un simple u dans le fichier revient en arrière
-  call setbufline(l:ctx.buf, 1, l:new)
-  if len(l:new) < getbufinfo(l:ctx.buf)[0].linecount
-    call deletebufline(l:ctx.buf, len(l:new) + 1, '$')
-  endif
+  call s:Apply(l:ctx.buf, l:new)
   setlocal nomodified
   let b:vaim_done = 1
   call s:Wipe(bufnr('%'))
@@ -324,6 +346,11 @@ function! s:SetBackend(name) abort
   endif
 endfunction
 
+function! s:ToggleAuto() abort
+  let g:vaim_auto = !g:vaim_auto
+  echo 'Vaim : ' . (g:vaim_auto ? 'application directe' : 'proposition en diff')
+endfunction
+
 function! s:Stop() abort
   if s:job isnot v:null && job_status(s:job) ==# 'run'
     call job_stop(s:job)
@@ -334,6 +361,7 @@ endfunction
 command! Vaim call s:Run(0)
 command! VaimTout call s:Run(1)
 command! VaimStop call s:Stop()
+command! VaimAuto call s:ToggleAuto()
 command! -nargs=? -complete=customlist,s:Complete VaimBackend call s:SetBackend(<q-args>)
 function! s:Complete(...) abort
   return ['claude', 'codex'] + keys(get(g:, 'vaim_cmd', {}))

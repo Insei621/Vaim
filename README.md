@@ -37,6 +37,7 @@ Mise à jour : `git pull` dans le dossier du plugin.
 | `<leader>a` / `:Vaim` | traite le marqueur sous le curseur (ou le plus proche au-dessus) |
 | `<leader>A` / `:VaimTout` | traite tous les marqueurs du fichier |
 | `:VaimBackend [claude\|codex]` | change de modèle |
+| `:VaimAuto` | bascule entre diff et application directe |
 | `:VaimStop` | annule la requête en cours |
 
 `<leader>` = ta touche leader, `\` par défaut : on tape `\` puis `a` en mode normal
@@ -54,6 +55,10 @@ nmap ²  <Plug>(vaim)
 nmap g² <Plug>(vaim-tout)
 ```
 
+Avec `let g:vaim_auto = 1`, la modification est appliquée directement dans le fichier,
+sans diff (`u` annule, `:w` enregistre). Si tu as retouché le texte pendant la requête,
+le diff s'ouvre quand même pour ne rien écraser.
+
 Dans l'onglet de diff : `:w` ou `<leader>y` accepte, `:q` ou `<leader>n` refuse.
 
 Une question (`§§ pourquoi ce cast ? §§`) ne modifie rien : la réponse remplace le marqueur
@@ -67,6 +72,7 @@ Pour changer les couleurs : `highlight VaimMarker ctermfg=black ctermbg=yellow`
 
 ```vim
 let g:vaim_backend = 'claude'   " ou 'codex'
+let g:vaim_auto = 1             " appliquer sans ouvrir le diff (u annule)
 let g:vaim_on_save = 1          " traiter tous les marqueurs à chaque :w
 let g:vaim_no_mappings = 1      " pas de raccourcis par défaut (voir AZERTY ci-dessus)
 ```
