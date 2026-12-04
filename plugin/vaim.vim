@@ -1,0 +1,296 @@
+" vaim.vim — commentaires en marge traités par Claude ou Codex
+" Écris  !§ ton commentaire §!  dans le texte, puis <leader>a (marqueur sous
+" le curseur) ou <leader>A (tous les marqueurs du fichier). La proposition
+" s'ouvre en vimdiff dans un nouvel onglet :
+"   :w ou <leader>y  → accepter      :q ou <leader>n  → refuser
+" Une question (« pourquoi… ? ») ne modifie rien : la réponse remplace le
+" marqueur sous la forme  §§ réponse §§  (non retraitée).
+"
+" Commandes : :Vaim  :VaimTout  :VaimBackend [claude|codex]  :VaimStop
+" Options (dans ton vimrc, avant le chargement) :
+"   let g:vaim_backend = 'claude'        " ou 'codex'
+"   let g:vaim_on_save = 0               " 1 = traiter tous les marqueurs à chaque :w
+"   let g:vaim_no_mappings = 0           " 1 = pas de <leader>a / <leader>A
+"   let g:vaim_cmd = {}                  " surcharger les commandes (voir s:Cmd)
+
+if exists('g:loaded_vaim') || v:version < 900
+  finish
+endif
+let g:loaded_vaim = 1
+
+let g:vaim_backend = get(g:, 'vaim_backend', 'claude')
+let g:vaim_on_save = get(g:, 'vaim_on_save', 0)
+let s:open = '!§'
+let s:close = '§!'
+let s:job = v:null
+
+" ---------------------------------------------------------------- backends
+" Les clés d'API sont retirées de l'environnement : sinon la CLI les
+" utiliserait à la place de ton abonnement (facturation à l'usage).
+function! s:Cmd(outfile) abort
+  let l:user = get(g:, 'vaim_cmd', {})
+  if has_key(l:user, g:vaim_backend)
+    return map(copy(l:user[g:vaim_backend]), {_, v -> substitute(v, '{out}', a:outfile, 'g')})
+  endif
+  if g:vaim_backend ==# 'codex'
+    return ['env', '-u', 'OPENAI_API_KEY', 'codex', 'exec',
+          \ '--skip-git-repo-check', '--sandbox', 'read-only',
+          \ '--output-last-message', a:outfile, '-']
+  endif
+  " claude : aucun outil (il ne peut ni lire ni écrire tes fichiers), juste du texte
+  return ['env', '-u', 'ANTHROPIC_API_KEY', 'claude', '-p',
+        \ '--tools', '', '--no-session-persistence', '--output-format', 'json']
+endfunction
+
+" ---------------------------------------------------------------- prompt
+function! s:Prompt(lines, target) abort
+  let l:numbered = map(copy(a:lines), {i, l -> printf('%d| %s', i + 1, l)})
+  let l:p = []
+  call add(l:p, 'You are editing a file for its author. The author left inline instructions')
+  call add(l:p, 'delimited by "' . s:open . '" and "' . s:close . '". An instruction refers to the place')
+  call add(l:p, 'where it is written (the surrounding sentence, paragraph, line or block).')
+  if empty(a:target)
+    call add(l:p, 'Handle EVERY instruction in the file.')
+  else
+    call add(l:p, printf('Handle ONLY the instruction at line %d: "%s".', a:target.lnum, a:target.text))
+    call add(l:p, 'Leave every other ' . s:open . ' ... ' . s:close . ' marker exactly as it is.')
+  endif
+  call add(l:p, '')
+  call add(l:p, 'For each handled instruction:')
+  call add(l:p, '- If it asks for a change, apply it at that place and delete the marker.')
+  call add(l:p, '- If it is a question that calls for no change, replace the marker with')
+  call add(l:p, '  "§§ <short answer> §§", written in the language of the instruction.')
+  call add(l:p, '- Edit only what the instruction is about. Everything else stays byte-for-byte')
+  call add(l:p, '  identical: indentation, spacing, line breaks, other markers.')
+  call add(l:p, '')
+  call add(l:p, 'Output the COMPLETE resulting file, from its first line to its last, and')
+  call add(l:p, 'nothing else: no explanation, no markdown fences, no "N| " line prefixes.')
+  call add(l:p, '')
+  call add(l:p, printf('File: %s (filetype: %s). Lines are shown as "N| text":',
+        \ empty(expand('%:t')) ? '[sans nom]' : expand('%:t'), empty(&filetype) ? 'text' : &filetype))
+  call add(l:p, '<<<FILE')
+  call extend(l:p, l:numbered)
+  call add(l:p, 'FILE>>>')
+  return l:p
+endfunction
+
+" ---------------------------------------------------------------- marqueurs
+" Marqueur sous le curseur, sinon le plus proche au-dessus.
+function! s:MarkerAtCursor() abort
+  let l:save = getcurpos()
+  " se placer juste après le curseur pour attraper un marqueur qui le contient
+  let l:pos = searchpos('\V' . s:open, 'bcnW')
+  call setpos('.', l:save)
+  if l:pos == [0, 0]
+    return {}
+  endif
+  let l:chunk = join(getline(l:pos[0], min([line('$'), l:pos[0] + 50])), "\n")
+  let l:text = matchstr(l:chunk, '\V' . s:open . '\zs\_.\{-}\ze' . s:close, l:pos[1] - 1)
+  if empty(l:text) && stridx(l:chunk, s:close, l:pos[1] - 1) < 0
+    return {}
+  endif
+  return {'lnum': l:pos[0], 'text': trim(substitute(l:text, '\n', ' ', 'g'))}
+endfunction
+
+function! s:HasMarkers() abort
+  return search('\V' . s:open, 'nw') > 0
+endfunction
+
+" ---------------------------------------------------------------- lancement
+function! s:Run(all) abort
+  if s:job isnot v:null && job_status(s:job) ==# 'run'
+    echohl WarningMsg | echo 'Vaim : une demande est déjà en cours (:VaimStop pour l''annuler)' | echohl None
+    return
+  endif
+  let l:target = {}
+  if a:all
+    if !s:HasMarkers()
+      echo 'Vaim : aucun marqueur ' . s:open . ' … ' . s:close . ' dans ce fichier'
+      return
+    endif
+  else
+    let l:target = s:MarkerAtCursor()
+    if empty(l:target)
+      echo 'Vaim : pas de marqueur ' . s:open . ' … ' . s:close . ' sous le curseur ni au-dessus'
+      return
+    endif
+  endif
+
+  let l:lines = getline(1, '$')
+  let l:tmp = tempname()
+  let l:ctx = {'buf': bufnr('%'), 'orig': l:lines, 'tick': b:changedtick,
+        \ 'in': l:tmp . '.in', 'out': l:tmp . '.out', 'err': l:tmp . '.err',
+        \ 'last': l:tmp . '.last', 'backend': g:vaim_backend, 'start': reltime()}
+  call writefile(s:Prompt(l:lines, l:target), l:ctx.in)
+  call mkdir(l:tmp . '.d', 'p')
+
+  let s:job = job_start(s:Cmd(l:ctx.last), {
+        \ 'in_io': 'file', 'in_name': l:ctx.in,
+        \ 'out_io': 'file', 'out_name': l:ctx.out,
+        \ 'err_io': 'file', 'err_name': l:ctx.err,
+        \ 'cwd': l:tmp . '.d',
+        \ 'exit_cb': {j, code -> s:OnExit(l:ctx, code)}})
+  if job_status(s:job) ==# 'fail'
+    echohl ErrorMsg | echomsg 'Vaim : impossible de lancer ' . g:vaim_backend . ' (installé et dans le PATH ?)' | echohl None
+    return
+  endif
+  echo printf('Vaim : %s réfléchit%s…', g:vaim_backend,
+        \ a:all ? ' (tous les marqueurs)' : ' (ligne ' . l:target.lnum . ')')
+endfunction
+
+function! s:OnExit(ctx, code) abort
+  " codex écrit sa réponse finale dans .last ; claude sur la sortie standard (JSON)
+  let l:src = filereadable(a:ctx.last) ? a:ctx.last : a:ctx.out
+  let l:new = filereadable(l:src) ? readfile(l:src) : []
+  " sortie JSON de claude -p : {"is_error": …, "result": "…"}
+  if !empty(l:new) && l:new[0] =~# '^\s*{'
+    try
+      let l:j = json_decode(join(l:new, "\n"))
+      if type(l:j) == v:t_dict && has_key(l:j, 'result')
+        if get(l:j, 'is_error', v:false)
+          echohl ErrorMsg | echomsg 'Vaim : ' . a:ctx.backend . ' : ' . l:j.result | echohl None
+          return
+        endif
+        let l:new = split(l:j.result, "\n", 1)
+      endif
+    catch
+    endtry
+  endif
+  if a:code != 0 || empty(l:new)
+    let l:err = filereadable(a:ctx.err) ? readfile(a:ctx.err) : []
+    echohl ErrorMsg
+    echomsg printf('Vaim : échec de %s (code %d) %s', a:ctx.backend, a:code, join(l:err[-3:], ' | '))
+    echohl None
+    return
+  endif
+  let l:new = s:Clean(l:new)
+  if l:new ==# a:ctx.orig
+    echo 'Vaim : aucune modification proposée'
+    return
+  endif
+  if !bufexists(a:ctx.buf)
+    return
+  endif
+  call s:ShowDiff(a:ctx, l:new)
+  echo printf('Vaim : proposition prête en %.0fs — :w accepter, :q refuser',
+        \ reltimefloat(reltime(a:ctx.start)))
+endfunction
+
+" Retire des clôtures ``` ou des préfixes "N| " si le modèle en a laissé.
+function! s:Clean(lines) abort
+  let l:l = copy(a:lines)
+  while !empty(l:l) && l:l[-1] =~# '^\s*$' | call remove(l:l, -1) | endwhile
+  if len(l:l) >= 2 && l:l[0] =~# '^```' && l:l[-1] =~# '^```\s*$'
+    let l:l = l:l[1:-2]
+  endif
+  if !empty(l:l) && len(filter(copy(l:l), {_, v -> v =~# '^\d\+| '})) == len(l:l)
+    call map(l:l, {_, v -> substitute(v, '^\d\+| ', '', '')})
+  endif
+  return l:l
+endfunction
+
+" ---------------------------------------------------------------- diff
+function! s:ShowDiff(ctx, new) abort
+  execute 'tab sbuffer' a:ctx.buf
+  let t:vaim_tab = 1
+  diffthis
+  let l:ft = &filetype
+  vertical rightbelow new
+  setlocal buftype=acwrite bufhidden=wipe noswapfile
+  execute 'silent file' fnameescape('vaim://' . a:ctx.backend . '/' . a:ctx.buf . '/' . localtime())
+  call setline(1, a:new)
+  let &l:filetype = l:ft
+  setlocal nomodified
+  diffthis
+  let b:vaim = a:ctx
+  let b:vaim_done = 0
+  nnoremap <buffer> <silent> <leader>y :call <SID>Accept()<CR>
+  nnoremap <buffer> <silent> <leader>n :call <SID>Reject()<CR>
+  augroup vaim_diff
+    autocmd! * <buffer>
+    autocmd BufWriteCmd <buffer> call s:Accept()
+    autocmd BufWipeout  <buffer> call timer_start(0, {-> s:CloseTab()})
+  augroup END
+  normal! gg]c
+endfunction
+
+function! s:Accept() abort
+  let l:ctx = b:vaim
+  let l:new = getline(1, '$')
+  if getbufvar(l:ctx.buf, 'changedtick') != l:ctx.tick
+    echohl WarningMsg
+    let l:ok = confirm('Le fichier a changé pendant la requête. Remplacer quand même ?', "&Oui\n&Non", 2)
+    echohl None
+    if l:ok != 1 | return | endif
+  endif
+  " remplacement en un seul bloc d'annulation : un simple u dans le fichier revient en arrière
+  call setbufline(l:ctx.buf, 1, l:new)
+  if len(l:new) < getbufinfo(l:ctx.buf)[0].linecount
+    call deletebufline(l:ctx.buf, len(l:new) + 1, '$')
+  endif
+  setlocal nomodified
+  let b:vaim_done = 1
+  call s:Wipe(bufnr('%'))
+  echo 'Vaim : modification appliquée (u pour annuler)'
+endfunction
+
+function! s:Reject() abort
+  setlocal nomodified
+  call s:Wipe(bufnr('%'))
+  echo 'Vaim : proposition refusée'
+endfunction
+
+" différé : on ne peut pas effacer un tampon depuis son propre BufWriteCmd
+function! s:Wipe(nr) abort
+  call timer_start(0, {-> bufexists(a:nr) ? execute('bwipeout! ' . a:nr) : 0})
+endfunction
+
+function! s:CloseTab() abort
+  for l:t in range(1, tabpagenr('$'))
+    if gettabvar(l:t, 'vaim_tab', 0)
+      execute 'tabnext' l:t
+      diffoff!
+      if tabpagenr('$') > 1 | tabclose | endif
+      return
+    endif
+  endfor
+endfunction
+
+" ---------------------------------------------------------------- interface
+function! s:SetBackend(name) abort
+  if empty(a:name)
+    echo 'Vaim : backend actuel = ' . g:vaim_backend
+  elseif index(['claude', 'codex'], a:name) >= 0 || has_key(get(g:, 'vaim_cmd', {}), a:name)
+    let g:vaim_backend = a:name
+    echo 'Vaim : backend = ' . a:name
+  else
+    echohl ErrorMsg | echomsg 'Vaim : backend inconnu ' . a:name | echohl None
+  endif
+endfunction
+
+function! s:Stop() abort
+  if s:job isnot v:null && job_status(s:job) ==# 'run'
+    call job_stop(s:job)
+    echo 'Vaim : requête annulée'
+  endif
+endfunction
+
+command! Vaim call s:Run(0)
+command! VaimTout call s:Run(1)
+command! VaimStop call s:Stop()
+command! -nargs=? -complete=customlist,s:Complete VaimBackend call s:SetBackend(<q-args>)
+function! s:Complete(...) abort
+  return ['claude', 'codex'] + keys(get(g:, 'vaim_cmd', {}))
+endfunction
+
+nnoremap <silent> <Plug>(vaim) :call <SID>Run(0)<CR>
+nnoremap <silent> <Plug>(vaim-tout) :call <SID>Run(1)<CR>
+if !get(g:, 'vaim_no_mappings', 0)
+  nmap <leader>a <Plug>(vaim)
+  nmap <leader>A <Plug>(vaim-tout)
+endif
+
+augroup vaim_save
+  autocmd!
+  autocmd BufWritePost * if g:vaim_on_save && &buftype ==# '' && s:HasMarkers() | call s:Run(1) | endif
+augroup END

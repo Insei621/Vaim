@@ -1,0 +1,40 @@
+# vaim — commentaires en marge traités par une IA, dans Vim
+
+Écris `!§ ton commentaire §!` à l'endroit qui te gêne (texte ou code), tape `<leader>a` :
+Claude (ou Codex) traite le commentaire et sa proposition s'ouvre en **vimdiff**.
+`:w` accepte, `:q` refuse, `u` annule après coup.
+
+Passe par les CLI officielles (`claude -p`, `codex exec`) : ça consomme ton abonnement,
+pas des crédits d'API (les variables `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` sont retirées).
+
+## Installation
+
+Vim ≥ 9.0, avec `claude` connecté (`/login`) ou `codex login`.
+
+```sh
+git clone https://github.com/Insei621/VIAM ~/.vim/pack/vaim/start/vaim
+```
+
+## Utilisation
+
+| Touche / commande | Effet |
+|---|---|
+| `<leader>a` / `:Vaim` | traite le marqueur sous le curseur (ou le plus proche au-dessus) |
+| `<leader>A` / `:VaimTout` | traite tous les marqueurs du fichier |
+| `:VaimBackend [claude\|codex]` | change de modèle |
+| `:VaimStop` | annule la requête en cours |
+
+Dans l'onglet de diff : `:w` ou `<leader>y` accepte, `:q` ou `<leader>n` refuse.
+
+Une question (`!§ pourquoi ce cast ? §!`) ne modifie rien : la réponse remplace le marqueur
+sous la forme `§§ réponse §§`.
+
+## Options
+
+```vim
+let g:vaim_backend = 'claude'   " ou 'codex'
+let g:vaim_on_save = 1          " traiter tous les marqueurs à chaque :w
+let g:vaim_no_mappings = 1      " puis tes propres touches :
+nmap ²  <Plug>(vaim)
+nmap g² <Plug>(vaim-tout)
+```
