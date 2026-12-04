@@ -168,11 +168,41 @@ function! s:Run(all) abort
     echohl ErrorMsg | echomsg 'Vaim : impossible de lancer ' . g:vaim_backend . ' (installé et dans le PATH ?)' | echohl None
     return
   endif
-  echo printf('Vaim : %s réfléchit%s…', g:vaim_backend,
-        \ a:all ? ' (tous les marqueurs)' : ' (ligne ' . l:target.lnum . ')')
+  call s:TickStart(l:ctx, printf('Vaim : %s réfléchit%s…', g:vaim_backend,
+        \ a:all ? ' (tous les marqueurs)' : ' (ligne ' . l:target.lnum . ')'))
+endfunction
+
+" ---------------------------------------------------------------- décompte
+" Affiche le temps écoulé dans la ligne de commande, mis à jour chaque seconde.
+let s:tick = -1
+
+function! s:Elapsed(start) abort
+  let l:s = float2nr(reltimefloat(reltime(a:start)))
+  return l:s < 60 ? l:s . 's' : printf('%d:%02d', l:s / 60, l:s % 60)
+endfunction
+
+function! s:TickStart(ctx, label) abort
+  call s:TickStop()
+  call s:TickShow(a:label, a:ctx.start)
+  let s:tick = timer_start(1000, {-> s:TickShow(a:label, a:ctx.start)}, {'repeat': -1})
+endfunction
+
+" pas d'affichage pendant que tu tapes une commande (:…), pour ne pas l'écraser
+function! s:TickShow(label, start) abort
+  if mode() !=# 'c'
+    echo a:label . ' ' . s:Elapsed(a:start)
+  endif
+endfunction
+
+function! s:TickStop() abort
+  if s:tick != -1
+    call timer_stop(s:tick)
+    let s:tick = -1
+  endif
 endfunction
 
 function! s:OnExit(ctx, code) abort
+  call s:TickStop()
   " codex écrit sa réponse finale dans .last ; claude sur la sortie standard (JSON)
   let l:src = filereadable(a:ctx.last) ? a:ctx.last : a:ctx.out
   let l:new = filereadable(l:src) ? readfile(l:src) : []
@@ -353,6 +383,7 @@ endfunction
 
 function! s:Stop() abort
   if s:job isnot v:null && job_status(s:job) ==# 'run'
+    call s:TickStop()
     call job_stop(s:job)
     echo 'Vaim : requête annulée'
   endif
