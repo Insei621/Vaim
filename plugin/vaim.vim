@@ -1,10 +1,11 @@
 " vaim.vim — commentaires en marge traités par Claude ou Codex
-" Écris  !§ ton commentaire §!  dans le texte, puis <leader>a (marqueur sous
+" Écris  §§ ton commentaire §§  dans le texte, puis <leader>a (marqueur sous
 " le curseur) ou <leader>A (tous les marqueurs du fichier). La proposition
 " s'ouvre en vimdiff dans un nouvel onglet :
 "   :w ou <leader>y  → accepter      :q ou <leader>n  → refuser
 " Une question (« pourquoi… ? ») ne modifie rien : la réponse remplace le
-" marqueur sous la forme  §§ réponse §§  (non retraitée).
+" marqueur sous la forme  §> réponse <§  (non retraitée).
+" Les marqueurs sont colorés ; un §§ resté seul (non fermé) apparaît en rouge.
 "
 " Commandes : :Vaim  :VaimTout  :VaimBackend [claude|codex]  :VaimStop
 " Options (dans ton vimrc, avant le chargement) :
@@ -20,8 +21,9 @@ let g:loaded_vaim = 1
 
 let g:vaim_backend = get(g:, 'vaim_backend', 'claude')
 let g:vaim_on_save = get(g:, 'vaim_on_save', 0)
-let s:open = '!§'
-let s:close = '§!'
+let s:open = '§§'
+let s:close = '§§'
+let s:pat = '\V§§\_.\{-}§§'
 let s:job = v:null
 
 " ---------------------------------------------------------------- backends
@@ -59,7 +61,7 @@ function! s:Prompt(lines, target) abort
   call add(l:p, 'For each handled instruction:')
   call add(l:p, '- If it asks for a change, apply it at that place and delete the marker.')
   call add(l:p, '- If it is a question that calls for no change, replace the marker with')
-  call add(l:p, '  "§§ <short answer> §§", written in the language of the instruction.')
+  call add(l:p, '  "§> <short answer> <§", written in the language of the instruction.')
   call add(l:p, '- Edit only what the instruction is about. Everything else stays byte-for-byte')
   call add(l:p, '  identical: indentation, spacing, line breaks, other markers.')
   call add(l:p, '')
@@ -75,25 +77,40 @@ function! s:Prompt(lines, target) abort
 endfunction
 
 " ---------------------------------------------------------------- marqueurs
-" Marqueur sous le curseur, sinon le plus proche au-dessus.
+" Liste des marqueurs : [{'lnum', 'col', 'elnum', 'ecol', 'text'}] (octets, 1-based).
+" Ouverture et fermeture étant identiques, on apparie les §§ deux à deux.
+function! s:Markers() abort
+  let l:all = join(getline(1, '$'), "\n")
+  let l:res = []
+  let l:start = 0
+  while 1
+    let [l:m, l:s, l:e] = matchstrpos(l:all, s:pat, l:start)
+    if l:s < 0 | break | endif
+    let l:lnum = byte2line(l:s + 1)
+    let l:elnum = byte2line(l:e)
+    call add(l:res, {'lnum': l:lnum, 'col': l:s + 2 - line2byte(l:lnum),
+          \ 'elnum': l:elnum, 'ecol': l:e + 1 - line2byte(l:elnum),
+          \ 'text': trim(substitute(l:m[4:-5], '\n', ' ', 'g'))})
+    let l:start = l:e
+  endwhile
+  return l:res
+endfunction
+
+" Marqueur qui contient le curseur, sinon le dernier qui commence avant lui.
 function! s:MarkerAtCursor() abort
-  let l:save = getcurpos()
-  " se placer juste après le curseur pour attraper un marqueur qui le contient
-  let l:pos = searchpos('\V' . s:open, 'bcnW')
-  call setpos('.', l:save)
-  if l:pos == [0, 0]
-    return {}
-  endif
-  let l:chunk = join(getline(l:pos[0], min([line('$'), l:pos[0] + 50])), "\n")
-  let l:text = matchstr(l:chunk, '\V' . s:open . '\zs\_.\{-}\ze' . s:close, l:pos[1] - 1)
-  if empty(l:text) && stridx(l:chunk, s:close, l:pos[1] - 1) < 0
-    return {}
-  endif
-  return {'lnum': l:pos[0], 'text': trim(substitute(l:text, '\n', ' ', 'g'))}
+  let [l:l, l:c] = [line('.'), col('.')]
+  let l:best = {}
+  for l:m in s:Markers()
+    if [l:m.lnum, l:m.col] != [l:l, l:c] && (l:m.lnum > l:l || (l:m.lnum == l:l && l:m.col > l:c))
+      break
+    endif
+    let l:best = l:m
+  endfor
+  return l:best
 endfunction
 
 function! s:HasMarkers() abort
-  return search('\V' . s:open, 'nw') > 0
+  return search(s:pat, 'nw') > 0
 endfunction
 
 " ---------------------------------------------------------------- lancement
@@ -255,6 +272,28 @@ function! s:CloseTab() abort
     endif
   endfor
 endfunction
+
+" ---------------------------------------------------------------- couleurs
+" Marqueur fermé : VaimMarker. §§ isolé (oubli de fermeture) : VaimUnclosed.
+" Réponse à une question : VaimAnswer. Recolorable dans ton vimrc, ex. :
+"   highlight VaimMarker ctermfg=black ctermbg=yellow
+highlight default link VaimMarker Todo
+highlight default link VaimUnclosed Error
+highlight default link VaimAnswer Comment
+
+function! s:Highlight() abort
+  if exists('w:vaim_hl') | return | endif
+  let w:vaim_hl = [
+        \ matchadd('VaimUnclosed', '\V§§', 10),
+        \ matchadd('VaimMarker', s:pat, 11),
+        \ matchadd('VaimAnswer', '\V§>\_.\{-}<§', 11)]
+endfunction
+
+augroup vaim_hl
+  autocmd!
+  autocmd VimEnter,WinNew,BufWinEnter * call s:Highlight()
+augroup END
+call s:Highlight()
 
 " ---------------------------------------------------------------- interface
 function! s:SetBackend(name) abort

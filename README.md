@@ -1,6 +1,6 @@
 # Vaïm — commentaires en marge traités par une IA, dans Vim
 
-Écris `!§ ton commentaire §!` à l'endroit qui te gêne (texte ou code), tape `<leader>a` :
+Écris `§§ ton commentaire §§` à l'endroit qui te gêne (texte ou code), tape `<leader>a` :
 Claude (ou Codex) traite le commentaire et sa proposition s'ouvre en **vimdiff**.
 `:w` accepte, `:q` refuse, `u` annule après coup.
 
@@ -24,10 +24,17 @@ git clone https://github.com/Insei621/VIAM ~/.vim/pack/vaim/start/vaim
 | `:VaimBackend [claude\|codex]` | change de modèle |
 | `:VaimStop` | annule la requête en cours |
 
+`<leader>` = ta touche leader, `\` par défaut : on tape `\` puis `a` en mode normal
+(pas `:a`). En AZERTY, `let mapleader = " "` dans le vimrc est plus confortable.
+
 Dans l'onglet de diff : `:w` ou `<leader>y` accepte, `:q` ou `<leader>n` refuse.
 
-Une question (`!§ pourquoi ce cast ? §!`) ne modifie rien : la réponse remplace le marqueur
-sous la forme `§§ réponse §§`.
+Une question (`§§ pourquoi ce cast ? §§`) ne modifie rien : la réponse remplace le marqueur
+sous la forme `§> réponse <§`.
+
+Les marqueurs sont colorés ; un `§§` resté seul (oubli de fermeture) apparaît en rouge.
+Pour changer les couleurs : `highlight VaimMarker ctermfg=black ctermbg=yellow`
+(groupes `VaimMarker`, `VaimUnclosed`, `VaimAnswer`).
 
 ## Options
 
